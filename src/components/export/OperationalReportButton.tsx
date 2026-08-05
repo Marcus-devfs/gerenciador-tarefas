@@ -31,6 +31,11 @@ interface Props {
   managerEmail?: string;
   managerName?: string;
   horasContratadasMes?: number;
+  cumulativeSettings?: {
+    horasContratadasDia?: number;
+    horasContratadasMes?: number;
+    valorContratadoMes?: number;
+  };
 }
 
 type Step = "idle" | "excel" | "pdf-indicadores" | "pdf-relatorio" | "eml" | "email" | "done";
@@ -51,6 +56,7 @@ export default function OperationalReportButton({
   managerEmail,
   managerName,
   horasContratadasMes,
+  cumulativeSettings,
 }: Props) {
   const [step, setStep] = useState<Step>("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -82,7 +88,7 @@ export default function OperationalReportButton({
     };
 
     try {
-      const metrics = buildOperationalReportMetrics(tasks, horasContratadasMes);
+      const metrics = buildOperationalReportMetrics(tasks, horasContratadasMes, cumulativeSettings);
       const filenames = buildReportFilenames();
 
       setStep("excel");

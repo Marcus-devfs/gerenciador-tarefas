@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import type { OperationalReportContext, OperationalReportMetrics } from "@/lib/operationalReportMetrics";
-import { formatReportDate, formatShortDate, getTaskDeliveryDate } from "@/lib/operationalReportMetrics";
+import { formatReportDate, formatShortDate, formatCurrencyBRL, getTaskDeliveryDate } from "@/lib/operationalReportMetrics";
 
 const BRAND: [number, number, number] = [243, 149, 25];
 const TEXT: [number, number, number] = [51, 65, 85];
@@ -18,13 +18,14 @@ function drawSectionTitle(pdf: jsPDF, title: string, y: number) {
 }
 
 function drawKpiGrid(pdf: jsPDF, metrics: OperationalReportMetrics, startY: number) {
-  const { hoursSummary } = metrics;
+  const { hoursSummary, cumulativeOverage } = metrics;
   const restantesColor: [number, number, number] =
     hoursSummary.alertLevel === "excedido"
       ? [220, 38, 38]
       : hoursSummary.alertLevel === "atencao"
         ? [217, 119, 6]
         : BRAND;
+  const overageColor: [number, number, number] = [220, 38, 38];
 
   const kpis: { label: string; value: string; color?: [number, number, number] }[] = [
     { label: "Total", value: String(metrics.total) },
@@ -41,6 +42,24 @@ function drawKpiGrid(pdf: jsPDF, metrics: OperationalReportMetrics, startY: numb
           { label: "Horas feitas (mês)", value: `${hoursSummary.horasFeitas}h` },
           { label: "Horas alocadas (abertas)", value: `${hoursSummary.horasAlocadas}h` },
           { label: "Horas restantes (mês)", value: `${hoursSummary.horasRestantes}h`, color: restantesColor },
+        ]
+      : []),
+    ...(cumulativeOverage.monthsConsidered > 0
+      ? [
+          {
+            label: "Horas acumuladas ultrapassadas",
+            value: `${cumulativeOverage.horasAcumuladasUltrapassadas}h`,
+            color: cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? overageColor : undefined,
+          },
+          ...(cumulativeOverage.valorAcumuladoNaoPago !== undefined
+            ? [
+                {
+                  label: "Valor extra acumulado (não pago)",
+                  value: formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago),
+                  color: cumulativeOverage.valorAcumuladoNaoPago > 0 ? overageColor : undefined,
+                },
+              ]
+            : []),
         ]
       : []),
   ];

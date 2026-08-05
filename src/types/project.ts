@@ -18,6 +18,7 @@ export interface UserSettings {
   emailSignatureImageMime?: string;
   horasContratadasMes?: number;
   horasContratadasDia?: number;
+  valorContratadoMes?: number;
 }
 
 export interface UserSettingsResponse extends UserSettings {
@@ -29,5 +30,6 @@ export interface UserSettingsResponse extends UserSettings {
     name: string;
     horasContratadasMes?: number;
     horasContratadasDia?: number;
+    valorContratadoMes?: number;
   }[];
 }

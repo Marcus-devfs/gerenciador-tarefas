@@ -26,6 +26,7 @@ export function useUpdateSettings() {
       emailSignatureImageMime?: string;
       horasContratadasMes?: number | null;
       horasContratadasDia?: number | null;
+      valorContratadoMes?: number | null;
     }) => {
       const res = await fetch("/api/settings", {
         method: "PUT",

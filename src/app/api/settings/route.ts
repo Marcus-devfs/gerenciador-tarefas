@@ -26,6 +26,7 @@ async function buildSettingsResponse(
       name: s.name ?? emailToName(s.email ?? ""),
       horasContratadasMes: s.horasContratadasMes as number | undefined,
       horasContratadasDia: s.horasContratadasDia as number | undefined,
+      valorContratadoMes: s.valorContratadoMes as number | undefined,
     })),
   };
 }
@@ -124,6 +125,17 @@ export async function PUT(req: NextRequest) {
         return NextResponse.json({ error: "Horas por dia inválidas" }, { status: 400 });
       } else {
         $set.horasContratadasDia = horasDia;
+      }
+    }
+
+    if (body.valorContratadoMes !== undefined) {
+      const valor = Number(body.valorContratadoMes);
+      if (body.valorContratadoMes === null || body.valorContratadoMes === "") {
+        $unset.valorContratadoMes = "";
+      } else if (!Number.isFinite(valor) || valor < 0) {
+        return NextResponse.json({ error: "Valor contratado inválido" }, { status: 400 });
+      } else {
+        $set.valorContratadoMes = valor;
       }
     }
 

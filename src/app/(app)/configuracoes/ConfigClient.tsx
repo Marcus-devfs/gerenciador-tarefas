@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Plus, Trash2, Loader2, Users, FolderKanban, Save, Mail, PenLine, Lock, Clock } from "lucide-react";
+import { Plus, Trash2, Loader2, Users, FolderKanban, Save, Mail, PenLine, Lock, Clock, DollarSign } from "lucide-react";
 import { useProjectsQuery, useCreateProject, useDeleteProject } from "@/hooks/useProjects";
 import { useSettingsQuery, useUpdateSettings, useChangePassword } from "@/hooks/useSettings";
-import { getBusinessDaysInMonth } from "@/lib/operationalReportMetrics";
+import { getBusinessDaysInMonth, formatCurrencyBRL } from "@/lib/operationalReportMetrics";
 
 interface Props {
   userEmail: string;
@@ -24,6 +24,7 @@ export default function ConfigClient({ userEmail, userName }: Props) {
   const [managerName, setManagerName] = useState("");
   const [horasContratadasDia, setHorasContratadasDia] = useState("");
   const [horasContratadasMes, setHorasContratadasMes] = useState("");
+  const [valorContratadoMes, setValorContratadoMes] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saved, setSaved] = useState(false);
@@ -36,6 +37,7 @@ export default function ConfigClient({ userEmail, userName }: Props) {
       setManagerName(settings.managerName ?? "");
       setHorasContratadasDia(settings.horasContratadasDia?.toString() ?? "");
       setHorasContratadasMes(settings.horasContratadasMes?.toString() ?? "");
+      setValorContratadoMes(settings.valorContratadoMes?.toString() ?? "");
     }
   }, [settings]);
 
@@ -46,6 +48,18 @@ export default function ConfigClient({ userEmail, userName }: Props) {
       ? Math.round(horasDiaNum * businessDaysThisMonth * 100) / 100
       : null;
   const mesAtualLabel = new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+
+  const horasBaseParaValor =
+    horasMesCalculado ?? (horasContratadasMes.trim() !== "" ? Number(horasContratadasMes) : null);
+  const valorContratadoNum = Number(valorContratadoMes);
+  const valorHoraCalculado =
+    valorContratadoMes.trim() !== "" &&
+    Number.isFinite(valorContratadoNum) &&
+    valorContratadoNum >= 0 &&
+    horasBaseParaValor &&
+    horasBaseParaValor > 0
+      ? Math.round((valorContratadoNum / horasBaseParaValor) * 100) / 100
+      : null;
 
   async function handleAddProject(e: React.FormEvent) {
     e.preventDefault();
@@ -70,6 +84,7 @@ export default function ConfigClient({ userEmail, userName }: Props) {
     await updateSettings.mutateAsync({
       horasContratadasDia: horasContratadasDia.trim() === "" ? null : Number(horasContratadasDia),
       horasContratadasMes: horasContratadasMes.trim() === "" ? null : Number(horasContratadasMes),
+      valorContratadoMes: valorContratadoMes.trim() === "" ? null : Number(valorContratadoMes),
     });
     setHorasSaved(true);
     setTimeout(() => setHorasSaved(false), 2500);
@@ -226,9 +241,10 @@ export default function ConfigClient({ userEmail, userName }: Props) {
         </div>
         <p className="text-xs text-surface-500 leading-relaxed">
           Informe quantas horas você tem contratadas por dia útil — o sistema calcula
-          automaticamente o total do mês com base nos dias úteis de cada mês. No report semanal de{" "}
+          automaticamente o total do mês com base nos dias úteis de cada mês. Em{" "}
           <strong>Relatórios</strong>, você verá quantas horas já fez, quantas restam,
-          e um alerta antes de ultrapassar o limite.
+          um alerta antes de ultrapassar o limite, e o total acumulado de horas excedentes
+          entre os meses (sem resetar quando o mês vira).
         </p>
 
         {loadingSettings ? (
@@ -279,6 +295,33 @@ export default function ConfigClient({ userEmail, userName }: Props) {
               {horasMesCalculado !== null && (
                 <p className="text-[11px] text-surface-400 mt-1.5">
                   Ignorado enquanto houver horas por dia preenchidas acima.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-surface-600 block mb-1.5">
+                Valor contratado por mês (R$, opcional)
+              </label>
+              <div className="relative">
+                <DollarSign size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-400" />
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={valorContratadoMes}
+                  onChange={(e) => setValorContratadoMes(e.target.value)}
+                  placeholder="Ex: 8000"
+                  className="w-full pl-8 pr-3 py-2 border border-surface-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+                />
+              </div>
+              {valorHoraCalculado !== null ? (
+                <p className="text-[11px] text-brand-600 mt-1.5">
+                  = {formatCurrencyBRL(valorHoraCalculado)}/hora
+                </p>
+              ) : (
+                <p className="text-[11px] text-surface-400 mt-1.5">
+                  Usado para estimar o valor das horas extras acumuladas nos Relatórios.
                 </p>
               )}
             </div>

@@ -38,6 +38,7 @@ export interface OperationalReportMetrics {
   activeTasks: Task[];
   deliveredThisWeek: Task[];
   hoursSummary: HoursSummary;
+  cumulativeOverage: CumulativeOverageResult;
 }
 
 /** Rounds to 2 decimals to avoid floating-point artifacts (e.g. 6.0799999999999998) from summing hour fractions. */
@@ -165,6 +166,7 @@ export interface ScopedHoursResult {
   summary: HoursSummary;
   state: HoursScopeState;
   scopeLabel?: string;
+  cumulativeOverage: CumulativeOverageResult;
 }
 
 interface SubordinateHours {
@@ -172,6 +174,103 @@ interface SubordinateHours {
   name: string;
   horasContratadasMes?: number;
   horasContratadasDia?: number;
+  valorContratadoMes?: number;
+}
+
+interface CumulativeSettings {
+  horasContratadasDia?: number;
+  horasContratadasMes?: number;
+  valorContratadoMes?: number;
+}
+
+export interface CumulativeOverageResult {
+  /** Soma das horas excedentes (feitas/comprometidas além do contratado) de todos os meses acompanhados, sem zerar ao virar o mês. */
+  horasAcumuladasUltrapassadas: number;
+  /** Valor contratado do mês ÷ horas contratadas do mês — usado para estimar o custo das horas extras. */
+  valorHora?: number;
+  /** Estimativa do valor das horas excedentes acumuladas ainda não cobertas pelo contrato. */
+  valorAcumuladoNaoPago?: number;
+  monthsConsidered: number;
+  sinceDate?: Date;
+}
+
+function monthStart(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+/**
+ * Soma, mês a mês, o quanto as horas comprometidas ultrapassaram as horas contratadas — sem
+ * compensar meses "de folga", já que o pedido é acumular apenas os excedentes cobrados do contrato.
+ * Meses passados usam apenas horas feitas (entregues); o mês corrente também soma as horas já
+ * alocadas em tarefas abertas, para alertar antes de fechar o mês.
+ */
+export function buildCumulativeOverage(
+  tasks: Task[],
+  settings: CumulativeSettings | undefined,
+  ref = new Date(),
+): CumulativeOverageResult {
+  if (!settings || (settings.horasContratadasDia === undefined && settings.horasContratadasMes === undefined)) {
+    return { horasAcumuladasUltrapassadas: 0, monthsConsidered: 0 };
+  }
+
+  const currentMonth = monthStart(ref);
+
+  const relevantDates = tasks
+    .map((t) => t.dataConclusao || t.dataEntrega || t.createdAt)
+    .filter((d): d is string => Boolean(d))
+    .map((d) => new Date(d))
+    .filter((d) => !Number.isNaN(d.getTime()));
+
+  let cursor = relevantDates.length > 0
+    ? monthStart(new Date(Math.min(...relevantDates.map((d) => d.getTime()))))
+    : currentMonth;
+
+  const minCursor = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 35, 1);
+  if (cursor < minCursor) cursor = minCursor;
+  if (cursor > currentMonth) cursor = currentMonth;
+
+  const sinceDate = cursor;
+
+  const horasAlocadasAtuais = round2(tasks
+    .filter((t) => t.status === "pendente" || t.status === "em_andamento")
+    .reduce((sum, t) => sum + (t.tempoPrevisto ?? t.tempoEstimado ?? 0), 0));
+
+  let acumulado = 0;
+  let monthsConsidered = 0;
+
+  while (cursor <= currentMonth) {
+    const contratadas = resolveHorasContratadasMes(settings, cursor);
+    if (contratadas !== undefined) {
+      const feitas = round2(tasks
+        .filter((t) => isTaskDeliveredThisMonth(t, cursor))
+        .reduce((sum, t) => sum + (t.tempoPrevisto ?? t.tempoEstimado ?? 0), 0));
+      const isCurrentMonth = cursor.getTime() === currentMonth.getTime();
+      const comprometidas = isCurrentMonth ? round2(feitas + horasAlocadasAtuais) : feitas;
+      acumulado += Math.max(0, round2(comprometidas - contratadas));
+      monthsConsidered++;
+    }
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+  }
+
+  acumulado = round2(acumulado);
+
+  const horasContratadasAtual = resolveHorasContratadasMes(settings, ref);
+  const valorHora =
+    settings.valorContratadoMes !== undefined && horasContratadasAtual !== undefined && horasContratadasAtual > 0
+      ? round2(settings.valorContratadoMes / horasContratadasAtual)
+      : undefined;
+
+  return {
+    horasAcumuladasUltrapassadas: acumulado,
+    valorHora,
+    valorAcumuladoNaoPago: valorHora !== undefined ? round2(acumulado * valorHora) : undefined,
+    monthsConsidered,
+    sinceDate,
+  };
+}
+
+export function formatCurrencyBRL(value: number): string {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 }
 
 /**
@@ -182,7 +281,7 @@ interface SubordinateHours {
 export function resolveScopedHours(params: {
   isTeamLeader: boolean;
   tasks: Task[];
-  ownSettings?: { horasContratadasDia?: number; horasContratadasMes?: number };
+  ownSettings?: CumulativeSettings;
   subordinates: SubordinateHours[];
   collaboratorId: string;
   ref?: Date;
@@ -192,11 +291,15 @@ export function resolveScopedHours(params: {
   if (!isTeamLeader) {
     const horasContratadasMes = resolveHorasContratadasMes(ownSettings, ref);
     const summary = buildHoursSummary(tasks, horasContratadasMes, ref);
-    return { summary, state: "own" };
+    return { summary, state: "own", cumulativeOverage: buildCumulativeOverage(tasks, ownSettings, ref) };
   }
 
   if (!collaboratorId) {
-    return { summary: buildHoursSummary([], undefined, ref), state: "needs-selection" };
+    return {
+      summary: buildHoursSummary([], undefined, ref),
+      state: "needs-selection",
+      cumulativeOverage: buildCumulativeOverage([], undefined, ref),
+    };
   }
 
   const collaborator = subordinates.find((s) => s.id === collaboratorId);
@@ -208,6 +311,7 @@ export function resolveScopedHours(params: {
     summary,
     state: horasContratadasMes === undefined ? "no-hours-configured" : "ready",
     scopeLabel: collaborator?.name,
+    cumulativeOverage: buildCumulativeOverage(scopedTasks, collaborator, ref),
   };
 }
 
@@ -221,6 +325,7 @@ export function formatShortDate(dateStr?: string) {
 export function buildOperationalReportMetrics(
   tasks: Task[],
   horasContratadasMes?: number,
+  cumulativeSettings?: CumulativeSettings,
 ): OperationalReportMetrics {
   const total = tasks.length;
   const concluido = tasks.filter((t) => t.status === "concluido").length;
@@ -260,6 +365,7 @@ export function buildOperationalReportMetrics(
     activeTasks: tasks.filter((t) => t.status === "em_andamento" || t.status === "pendente"),
     deliveredThisWeek: tasks.filter((t) => isTaskDeliveredThisWeek(t)),
     hoursSummary: buildHoursSummary(tasks, horasContratadasMes),
+    cumulativeOverage: buildCumulativeOverage(tasks, cumulativeSettings),
   };
 }
 
@@ -286,17 +392,28 @@ export function buildReportFilenames(prefix = "report-operacional") {
   };
 }
 
-function buildHoursEmailLines(hours: HoursSummary): string[] {
-  if (hours.horasContratadas === undefined) return [];
-  const alertText =
-    hours.alertLevel === "excedido"
-      ? " ⚠ horas contratadas ultrapassadas"
-      : hours.alertLevel === "atencao"
-        ? " ⚠ perto do limite mensal"
-        : "";
-  return [
-    `• Horas do mês: ${hours.horasFeitas}h feitas + ${hours.horasAlocadas}h alocadas em tarefas abertas = ${hours.horasComprometidas}h de ${hours.horasContratadas}h contratadas (restam ${hours.horasRestantes}h)${alertText}`,
-  ];
+function buildHoursEmailLines(hours: HoursSummary, cumulativeOverage: CumulativeOverageResult): string[] {
+  const lines: string[] = [];
+  if (hours.horasContratadas !== undefined) {
+    const alertText =
+      hours.alertLevel === "excedido"
+        ? " ⚠ horas contratadas ultrapassadas"
+        : hours.alertLevel === "atencao"
+          ? " ⚠ perto do limite mensal"
+          : "";
+    lines.push(
+      `• Horas do mês: ${hours.horasFeitas}h feitas + ${hours.horasAlocadas}h alocadas em tarefas abertas = ${hours.horasComprometidas}h de ${hours.horasContratadas}h contratadas (restam ${hours.horasRestantes}h)${alertText}`,
+    );
+  }
+  if (cumulativeOverage.horasAcumuladasUltrapassadas > 0) {
+    const valorText = cumulativeOverage.valorAcumuladoNaoPago !== undefined
+      ? ` (≈ ${formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago)} em horas extras não pagas)`
+      : "";
+    lines.push(
+      `• Horas acumuladas ultrapassadas do contratado: ${cumulativeOverage.horasAcumuladasUltrapassadas}h${valorText} ⚠`,
+    );
+  }
+  return lines;
 }
 
 export function buildEmailSubject(context: OperationalReportContext, date = new Date()) {
@@ -325,7 +442,7 @@ export function buildEmailBody(
     `• Pendentes: ${metrics.pendente}`,
     `• Com impeditivo: ${metrics.comImpeditivo}`,
     `• Horas estimadas: ${metrics.totalEstimado}h | previstas: ${metrics.totalPrevisto}h`,
-    ...buildHoursEmailLines(metrics.hoursSummary),
+    ...buildHoursEmailLines(metrics.hoursSummary, metrics.cumulativeOverage),
     "",
     "Anexos incluídos neste e-mail:",
     `• ${filenames.excel} — detalhamento completo das tarefas (Excel estilizado)`,
@@ -375,7 +492,7 @@ export function buildEmailHtmlBody(
     `Pendentes: ${metrics.pendente}`,
     `Com impeditivo: ${metrics.comImpeditivo}`,
     `Horas estimadas: ${metrics.totalEstimado}h | previstas: ${metrics.totalPrevisto}h`,
-    ...buildHoursEmailLines(metrics.hoursSummary).map((line) => line.replace(/^•\s*/, "")),
+    ...buildHoursEmailLines(metrics.hoursSummary, metrics.cumulativeOverage).map((line) => line.replace(/^•\s*/, "")),
   ];
 
   const attachmentItems = [

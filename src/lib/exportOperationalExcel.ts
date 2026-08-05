@@ -1,7 +1,7 @@
 import type { Task } from "@/types";
 import { STATUS_LABELS, PRIORITY_LABELS } from "@/types";
 import type { OperationalReportContext, OperationalReportMetrics } from "@/lib/operationalReportMetrics";
-import { formatReportDate } from "@/lib/operationalReportMetrics";
+import { formatReportDate, formatCurrencyBRL } from "@/lib/operationalReportMetrics";
 
 const BRAND = "FFF39519";
 const BRAND_LIGHT = "FFFEF6EC";
@@ -104,6 +104,17 @@ export async function exportOperationalExcel(
           ["Horas restantes (mês)", `${metrics.hoursSummary.horasRestantes}h`],
         ] as [string, string][])
       : []),
+    ...(metrics.cumulativeOverage.monthsConsidered > 0
+      ? ([
+          ["Horas acumuladas ultrapassadas", `${metrics.cumulativeOverage.horasAcumuladasUltrapassadas}h`],
+          ...(metrics.cumulativeOverage.valorAcumuladoNaoPago !== undefined
+            ? ([[
+                "Valor extra acumulado (não pago)",
+                formatCurrencyBRL(metrics.cumulativeOverage.valorAcumuladoNaoPago),
+              ]] as [string, string][])
+            : []),
+        ] as [string, string][])
+      : []),
   ];
 
   summary.addRow([]);
@@ -119,12 +130,15 @@ export async function exportOperationalExcel(
       styleDataCell(r.getCell(2), idx % 2 === 0);
       r.getCell(2).alignment = { vertical: "middle", horizontal: "center" };
       const isHoursRestantes = row[0] === "Horas restantes (mês)";
+      const isOverageRow = row[0] === "Horas acumuladas ultrapassadas" || row[0] === "Valor extra acumulado (não pago)";
       const alertColor =
         isHoursRestantes && metrics.hoursSummary.alertLevel === "excedido"
           ? "FFDC2626"
           : isHoursRestantes && metrics.hoursSummary.alertLevel === "atencao"
             ? "FFD97706"
-            : BRAND;
+            : isOverageRow && metrics.cumulativeOverage.horasAcumuladasUltrapassadas > 0
+              ? "FFDC2626"
+              : BRAND;
       r.getCell(2).font = { bold: true, size: 10, color: { argb: alertColor } };
     }
     r.height = 20;

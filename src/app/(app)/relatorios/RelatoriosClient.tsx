@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTasksQuery } from "@/hooks/useTasks";
 import { useUserRole } from "@/hooks/useUserRole";
 import { buildCollaboratorData, buildProjectData } from "@/lib/reportMetrics";
-import { resolveHorasContratadasMes, resolveScopedHours, round2, formatMonthLabel } from "@/lib/operationalReportMetrics";
+import { resolveHorasContratadasMes, resolveScopedHours, round2, formatMonthLabel, formatCurrencyBRL } from "@/lib/operationalReportMetrics";
 import {
   PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, Legend, CartesianGrid,
@@ -81,7 +81,7 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
   const horasContratadasMesAtual = resolveHorasContratadasMes(settings);
 
   const [hoursMonth, setHoursMonth] = useState(() => new Date());
-  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel } = resolveScopedHours({
+  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel, cumulativeOverage } = resolveScopedHours({
     isTeamLeader,
     tasks,
     ownSettings: settings,
@@ -131,6 +131,7 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
             managerEmail={settings?.managerEmail}
             managerName={settings?.managerName}
             horasContratadasMes={horasContratadasMesAtual}
+            cumulativeSettings={settings}
           />
           <ExportButtons tasks={tasks} exportRef={exportRef} filenamePrefix="relatorio" />
         </div>
@@ -285,6 +286,78 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
                     ? `Horas contratadas ultrapassadas em ${round2(hoursSummary.horasComprometidas - hoursSummary.horasContratadas)}h neste mês (considerando o que já foi feito + o que está alocado).`
                     : `Já são ${hoursSummary.percentual}% das horas contratadas do mês comprometidas (feitas + alocadas). Pode ser hora de conversar sobre contratar mais horas.`}
                 </span>
+              </div>
+            )}
+
+            {cumulativeOverage.monthsConsidered > 0 && (
+              <div className="mt-4 pt-4 border-t border-surface-100">
+                <div className="flex items-center gap-2 mb-2.5">
+                  <p className="text-xs font-bold text-surface-700">Acumulado entre meses</p>
+                  {cumulativeOverage.sinceDate && (
+                    <span className="text-[11px] text-surface-400">
+                      desde {formatMonthLabel(cumulativeOverage.sinceDate)}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className={`rounded-xl border p-4 flex items-start gap-3 ${
+                    cumulativeOverage.horasAcumuladasUltrapassadas > 0
+                      ? "bg-red-50 border-red-200"
+                      : "bg-surface-50 border-surface-200"
+                  }`}>
+                    <div className={`p-2.5 rounded-lg shrink-0 ${
+                      cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? "bg-red-600" : "bg-surface-400"
+                    }`}>
+                      <AlertTriangle size={16} className="text-white" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`text-xl font-bold leading-tight ${
+                        cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? "text-red-700" : "text-surface-900"
+                      }`}>
+                        {cumulativeOverage.horasAcumuladasUltrapassadas}h
+                      </p>
+                      <p className="text-xs text-surface-500 mt-0.5">Horas acumuladas ultrapassadas</p>
+                      <p className="text-[10px] text-surface-400 mt-0.5">
+                        Soma dos excedentes de cada mês em relação ao contratado — não reseta ao trocar de mês.
+                      </p>
+                    </div>
+                  </div>
+
+                  {cumulativeOverage.valorAcumuladoNaoPago !== undefined ? (
+                    <div className={`rounded-xl border p-4 flex items-start gap-3 ${
+                      cumulativeOverage.valorAcumuladoNaoPago > 0
+                        ? "bg-red-50 border-red-200"
+                        : "bg-surface-50 border-surface-200"
+                    }`}>
+                      <div className={`p-2.5 rounded-lg shrink-0 ${
+                        cumulativeOverage.valorAcumuladoNaoPago > 0 ? "bg-red-600" : "bg-surface-400"
+                      }`}>
+                        <Timer size={16} className="text-white" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className={`text-xl font-bold leading-tight ${
+                          cumulativeOverage.valorAcumuladoNaoPago > 0 ? "text-red-700" : "text-surface-900"
+                        }`}>
+                          {formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago)}
+                        </p>
+                        <p className="text-xs text-surface-500 mt-0.5">Valor estimado em horas extras não pagas</p>
+                        <p className="text-[10px] text-surface-400 mt-0.5">
+                          {formatCurrencyBRL(cumulativeOverage.valorHora ?? 0)}/hora
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-surface-200 p-4 flex items-center">
+                      <p className="text-[11px] text-surface-400 leading-relaxed">
+                        Informe o valor contratado por mês em{" "}
+                        <Link href="/configuracoes" className="text-brand-600 font-medium hover:text-brand-700">
+                          Configurações
+                        </Link>{" "}
+                        para estimar o valor das horas extras acumuladas.
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </>
