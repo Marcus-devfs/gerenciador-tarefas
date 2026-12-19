@@ -3,16 +3,33 @@
 import { useState } from "react";
 import { Download, FileImage, FileText, Loader2 } from "lucide-react";
 import { exportToExcel } from "@/lib/exportExcel";
+import { exportOperationalExcel } from "@/lib/exportOperationalExcel";
 import { exportToPdf, exportToPng } from "@/lib/exportPage";
+import { buildOperationalReportMetrics } from "@/lib/operationalReportMetrics";
+import { downloadBlob } from "@/lib/operationalReportDelivery";
 import type { Task } from "@/types";
+
+interface ProfessionalExcelOptions {
+  reporterName: string;
+  reporterEmail: string;
+  managerEmail?: string;
+  managerName?: string;
+  horasContratadasMes?: number;
+  settings?: {
+    horasContratadasDia?: number;
+    horasContratadasMes?: number;
+    valorContratadoMes?: number;
+  };
+}
 
 interface Props {
   tasks: Task[];
   exportRef: React.RefObject<HTMLElement | null>;
   filenamePrefix?: string;
+  professionalExcel?: ProfessionalExcelOptions;
 }
 
-export default function ExportButtons({ tasks, exportRef, filenamePrefix = "relatorio" }: Props) {
+export default function ExportButtons({ tasks, exportRef, filenamePrefix = "relatorio", professionalExcel }: Props) {
   const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const date = new Date().toISOString().split("T")[0];
@@ -23,7 +40,22 @@ export default function ExportButtons({ tasks, exportRef, filenamePrefix = "rela
     setError(null);
     try {
       if (type === "excel") {
-        exportToExcel(tasks, filename);
+        if (professionalExcel) {
+          const metrics = buildOperationalReportMetrics(
+            tasks,
+            professionalExcel.horasContratadasMes,
+            professionalExcel.settings,
+          );
+          const blob = await exportOperationalExcel(tasks, metrics, {
+            reporterName: professionalExcel.reporterName,
+            reporterEmail: professionalExcel.reporterEmail,
+            managerEmail: professionalExcel.managerEmail,
+            managerName: professionalExcel.managerName,
+          });
+          downloadBlob(blob, `${filename}.xlsx`);
+        } else {
+          exportToExcel(tasks, filename);
+        }
       } else if (exportRef.current) {
         if (type === "pdf") await exportToPdf(exportRef.current, filename);
         else await exportToPng(exportRef.current, filename);

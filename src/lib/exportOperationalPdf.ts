@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import type { OperationalReportContext, OperationalReportMetrics } from "@/lib/operationalReportMetrics";
-import { formatReportDate, formatShortDate, formatCurrencyBRL, getTaskDeliveryDate } from "@/lib/operationalReportMetrics";
+import { formatReportDate, formatShortDate, getTaskDeliveryDate } from "@/lib/operationalReportMetrics";
 
 const BRAND: [number, number, number] = [243, 149, 25];
 const TEXT: [number, number, number] = [51, 65, 85];
@@ -18,17 +18,16 @@ function drawSectionTitle(pdf: jsPDF, title: string, y: number) {
 }
 
 function drawKpiGrid(pdf: jsPDF, metrics: OperationalReportMetrics, startY: number) {
-  const { hoursSummary, cumulativeOverage } = metrics;
+  const { hoursSummary } = metrics;
   const restantesColor: [number, number, number] =
     hoursSummary.alertLevel === "excedido"
       ? [220, 38, 38]
       : hoursSummary.alertLevel === "atencao"
         ? [217, 119, 6]
         : BRAND;
-  const overageColor: [number, number, number] = [220, 38, 38];
 
   const kpis: { label: string; value: string; color?: [number, number, number] }[] = [
-    { label: "Total", value: String(metrics.total) },
+    { label: "Total do mês", value: String(metrics.total) },
     { label: "Concluídas", value: `${metrics.concluido} (${metrics.taxaConclusao}%)` },
     { label: "Em andamento", value: String(metrics.emAndamento) },
     { label: "Pendentes", value: String(metrics.pendente) },
@@ -42,24 +41,6 @@ function drawKpiGrid(pdf: jsPDF, metrics: OperationalReportMetrics, startY: numb
           { label: "Horas feitas (mês)", value: `${hoursSummary.horasFeitas}h` },
           { label: "Horas alocadas (abertas)", value: `${hoursSummary.horasAlocadas}h` },
           { label: "Horas restantes (mês)", value: `${hoursSummary.horasRestantes}h`, color: restantesColor },
-        ]
-      : []),
-    ...(cumulativeOverage.monthsConsidered > 0
-      ? [
-          {
-            label: "Horas acumuladas ultrapassadas",
-            value: `${cumulativeOverage.horasAcumuladasUltrapassadas}h`,
-            color: cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? overageColor : undefined,
-          },
-          ...(cumulativeOverage.valorAcumuladoNaoPago !== undefined
-            ? [
-                {
-                  label: "Valor extra acumulado (não pago)",
-                  value: formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago),
-                  color: cumulativeOverage.valorAcumuladoNaoPago > 0 ? overageColor : undefined,
-                },
-              ]
-            : []),
         ]
       : []),
   ];
@@ -161,15 +142,15 @@ export function exportOperationalPdf(
   pdf.setTextColor(255, 255, 255);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(16);
-  pdf.text("Report Operacional", 14, 14);
+  pdf.text("Report Mensal de Tarefas e Horas", 14, 14);
 
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(10);
-  pdf.text(`${context.reporterName} · ${formatReportDate()}`, 14, 21);
+  pdf.text(`${context.reporterName} · ${metrics.periodLabel} · ${formatReportDate()}`, 14, 21);
 
   let y = 36;
 
-  y = drawSectionTitle(pdf, "Indicadores consolidados", y);
+  y = drawSectionTitle(pdf, "Indicadores do mês", y);
   y = drawKpiGrid(pdf, metrics, y);
 
   if (metrics.statusBreakdown.length > 0) {
@@ -180,6 +161,30 @@ export function exportOperationalPdf(
       metrics.statusBreakdown.map((s) => [s.label, String(s.value), `${s.pct}%`]),
       y,
       [80, 40, 30],
+    );
+  }
+
+  if (metrics.categorySummary.length > 0) {
+    if (y > 230) { pdf.addPage(); y = 20; }
+    y = drawSectionTitle(pdf, "Horas por categoria", y);
+    y = drawTable(
+      pdf,
+      ["Categoria", "Tarefas", "Horas"],
+      metrics.categorySummary.map((c) => [c.name, String(c.total), `${c.horas}h`]),
+      y,
+      [90, 30, 30],
+    );
+  }
+
+  if (metrics.taskHours.length > 0) {
+    if (y > 230) { pdf.addPage(); y = 20; }
+    y = drawSectionTitle(pdf, "Horas por tarefa", y);
+    y = drawTable(
+      pdf,
+      ["Tarefa", "Categoria", "Horas"],
+      metrics.taskHours.slice(0, 18).map((t) => [t.fullName, t.category, `${t.horas}h`]),
+      y,
+      [90, 40, 25],
     );
   }
 
@@ -251,13 +256,13 @@ export function exportOperationalPdf(
     );
   }
 
-  if (metrics.deliveredThisWeek.length > 0) {
+  if (metrics.deliveredThisMonth.length > 0) {
     if (y > 220) { pdf.addPage(); y = 20; }
-    y = drawSectionTitle(pdf, "Tarefas entregues essa semana", y);
+    y = drawSectionTitle(pdf, "Tarefas entregues neste mês", y);
     y = drawTable(
       pdf,
       ["Título", "Projeto", "Entrega"],
-      metrics.deliveredThisWeek.slice(0, 15).map((t) => [
+      metrics.deliveredThisMonth.slice(0, 15).map((t) => [
         t.title,
         t.projeto ?? "—",
         formatShortDate(getTaskDeliveryDate(t)),

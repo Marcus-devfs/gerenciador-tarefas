@@ -160,7 +160,7 @@ export default function OperationalReportButton({
       }
     } catch (err) {
       console.error("[operational-report]", err);
-      setError("Falha ao gerar o report operacional. Tente novamente.");
+      setError("Falha ao gerar o report mensal. Tente novamente.");
       setStep("idle");
     }
   }
@@ -247,7 +247,7 @@ export default function OperationalReportButton({
         ) : (
           <Send size={15} />
         )}
-        {isLoading ? STEP_LABELS[step as keyof typeof STEP_LABELS] ?? "Processando…" : "Enviar report operacional"}
+        {isLoading ? STEP_LABELS[step as keyof typeof STEP_LABELS] ?? "Processando…" : "Enviar report mensal"}
       </button>
     </div>
   );

@@ -1,19 +1,24 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTasksQuery } from "@/hooks/useTasks";
 import { useUserRole } from "@/hooks/useUserRole";
-import { buildCollaboratorData, buildProjectData } from "@/lib/reportMetrics";
-import { resolveHorasContratadasMes, resolveScopedHours, round2, formatMonthLabel, formatCurrencyBRL } from "@/lib/operationalReportMetrics";
+import { buildCategoryData, buildCollaboratorData, buildProjectData, buildTaskHoursData } from "@/lib/reportMetrics";
+import {
+  filterTasksForMonth,
+  formatMonthLabel,
+  resolveHorasContratadasMes,
+  resolveScopedHours,
+  round2,
+} from "@/lib/operationalReportMetrics";
 import {
   PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, Legend, CartesianGrid,
 } from "recharts";
-import { CheckCircle2, Clock, ListTodo, AlertCircle, XCircle, Timer, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { CheckCircle2, Clock, ListTodo, AlertCircle, XCircle, Timer, AlertTriangle } from "lucide-react";
 import ExportButtons from "@/components/export/ExportButtons";
 import OperationalReportButton from "@/components/export/OperationalReportButton";
 import { useSettingsQuery } from "@/hooks/useSettings";
-import type { Task } from "@/types";
 import { StatusBadge, PriorityBadge } from "@/components/tasks/StatusBadge";
 import Link from "next/link";
 
@@ -54,7 +59,10 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
   const { data: settings } = useSettingsQuery();
   const { isTeamLeader, canViewTeam, teamLabel, subordinates } = useUserRole(isAdmin);
   const [collaboratorId, setCollaboratorId] = useState("");
-  const tasks = allTasks;
+
+  const monthRef = useMemo(() => new Date(), []);
+  const periodLabel = formatMonthLabel(monthRef);
+  const tasks = useMemo(() => filterTasksForMonth(allTasks, monthRef), [allTasks, monthRef]);
 
   const total = tasks.length;
   const concluido = tasks.filter((t) => t.status === "concluido").length;
@@ -75,51 +83,36 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
 
   const projectData = buildProjectData(tasks);
   const collaboratorData = buildCollaboratorData(tasks);
+  const categoryData = buildCategoryData(tasks);
+  const taskHoursData = buildTaskHoursData(tasks);
 
+  const horasContratadasMesAtual = resolveHorasContratadasMes(settings, monthRef);
 
-  // Horas contratadas do mês atual — usado no botão de report operacional, independente do mês navegado no widget abaixo.
-  const horasContratadasMesAtual = resolveHorasContratadasMes(settings);
-
-  const [hoursMonth, setHoursMonth] = useState(() => new Date());
-  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel, cumulativeOverage } = resolveScopedHours({
+  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel } = resolveScopedHours({
     isTeamLeader,
     tasks,
     ownSettings: settings,
     subordinates,
     collaboratorId,
-    ref: hoursMonth,
+    ref: monthRef,
   });
-  const isCurrentMonth = hoursMonth.getFullYear() === new Date().getFullYear() && hoursMonth.getMonth() === new Date().getMonth();
-  function shiftHoursMonth(delta: number) {
-    setHoursMonth((d) => new Date(d.getFullYear(), d.getMonth() + delta, 1));
-  }
 
   useEffect(() => {
     if (isTeamLeader) {
       setCollaboratorId(subordinates.length > 0 ? subordinates[0].id : "");
     }
-  }, [isTeamLeader]);
-
-  const tempoData = tasks
-    .filter((t) => t.tempoEstimado || t.tempoPrevisto)
-    .slice(0, 8)
-    .map((t) => ({
-      name: t.title.length > 20 ? t.title.slice(0, 20) + "…" : t.title,
-      estimado: t.tempoEstimado ?? 0,
-      previsto: t.tempoPrevisto ?? 0,
-    }));
+  }, [isTeamLeader, subordinates]);
 
   return (
     <div className="p-4 md:p-6 max-w-[1300px] mx-auto space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-surface-900">
             {isTeamLeader ? "Relatórios da Equipe" : "Relatórios"}
           </h1>
           <p className="text-sm text-surface-400 mt-0.5">
-            {isTeamLeader && teamLabel ? `${teamLabel} · ` : canViewTeam ? "Indicadores consolidados · " : "Seus indicadores · "}
-            gerado em {new Date().toLocaleDateString("pt-BR")}
+            {isTeamLeader && teamLabel ? `${teamLabel} · ` : canViewTeam ? "Indicadores do mês · " : "Seus indicadores do mês · "}
+            {periodLabel} · gerado em {new Date().toLocaleDateString("pt-BR")}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-end gap-3">
@@ -133,15 +126,26 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
             horasContratadasMes={horasContratadasMesAtual}
             cumulativeSettings={settings}
           />
-          <ExportButtons tasks={tasks} exportRef={exportRef} filenamePrefix="relatorio" />
+          <ExportButtons
+            tasks={tasks}
+            exportRef={exportRef}
+            filenamePrefix="relatorio-mensal"
+            professionalExcel={{
+              reporterName: userName,
+              reporterEmail: userEmail,
+              managerEmail: settings?.managerEmail,
+              managerName: settings?.managerName,
+              horasContratadasMes: horasContratadasMesAtual,
+              settings,
+            }}
+          />
         </div>
       </div>
 
       <div ref={exportRef} className="space-y-6">
 
-      {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <KpiCard label="Total de tarefas" value={total} icon={ListTodo} accent="bg-surface-500" />
+        <KpiCard label="Tarefas do mês" value={total} icon={ListTodo} accent="bg-surface-500" />
         <KpiCard label="Concluídas" value={concluido} sub={`${taxa}% do total`} icon={CheckCircle2} accent="bg-brand-500" />
         <KpiCard label="Em andamento" value={emAndamento} icon={Clock} accent="bg-blue-500" />
         <KpiCard label="Pendentes" value={pendente} icon={AlertCircle} accent="bg-surface-400" />
@@ -151,57 +155,24 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
         <KpiCard label="Total previsto" value={`${totalPrev}h`} sub={totalPrev > totalEst ? `+${round2(totalPrev - totalEst)}h acima do estimado` : undefined} icon={Timer} accent={totalPrev > totalEst ? "bg-amber-500" : "bg-brand-500"} />
       </div>
 
-      {/* Horas contratadas — indicador principal para consultoria e gestor */}
       <div className="bg-white rounded-xl border border-surface-200 p-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <SectionTitle>Horas contratadas</SectionTitle>
-            {hoursScopeLabel && <span className="text-xs text-surface-400">— {hoursScopeLabel}</span>}
+            <span className="text-xs text-surface-400">— {hoursScopeLabel ? `${hoursScopeLabel} · ` : ""}{periodLabel}</span>
           </div>
-          <div className="flex items-center gap-3 flex-wrap">
-            {isTeamLeader && subordinates.length > 0 && (
-              <select
-                value={collaboratorId}
-                onChange={(e) => setCollaboratorId(e.target.value)}
-                className="text-xs border border-surface-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-              >
-                <option value="">Selecione um colaborador</option>
-                {subordinates.map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-            )}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => shiftHoursMonth(-1)}
-              className="p-1 rounded-lg hover:bg-surface-100 text-surface-400 transition-colors"
-              aria-label="Mês anterior"
+          {isTeamLeader && subordinates.length > 0 && (
+            <select
+              value={collaboratorId}
+              onChange={(e) => setCollaboratorId(e.target.value)}
+              className="text-xs border border-surface-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/30"
             >
-              <ChevronLeft size={16} />
-            </button>
-            <span className="text-xs font-medium text-surface-600 min-w-[110px] text-center">
-              {formatMonthLabel(hoursMonth)}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftHoursMonth(1)}
-              className="p-1 rounded-lg hover:bg-surface-100 text-surface-400 transition-colors"
-              aria-label="Próximo mês"
-            >
-              <ChevronRight size={16} />
-            </button>
-            {!isCurrentMonth && (
-              <button
-                type="button"
-                onClick={() => setHoursMonth(new Date())}
-                className="ml-1 text-[11px] font-medium text-brand-600 hover:text-brand-700"
-              >
-                Hoje
-              </button>
-            )}
-          </div>
-          </div>
+              <option value="">Selecione um colaborador</option>
+              {subordinates.map((u) => (
+                <option key={u.id} value={u.id}>{u.name}</option>
+              ))}
+            </select>
+          )}
         </div>
         {hoursState === "needs-selection" ? (
           <div className="mt-3 flex flex-col items-center justify-center text-center py-8">
@@ -284,87 +255,44 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
                 <span>
                   {hoursSummary.alertLevel === "excedido"
                     ? `Horas contratadas ultrapassadas em ${round2(hoursSummary.horasComprometidas - hoursSummary.horasContratadas)}h neste mês (considerando o que já foi feito + o que está alocado).`
-                    : `Já são ${hoursSummary.percentual}% das horas contratadas do mês comprometidas (feitas + alocadas). Pode ser hora de conversar sobre contratar mais horas.`}
+                    : `Já são ${hoursSummary.percentual}% das horas contratadas do mês comprometidas (feitas + alocadas).`}
                 </span>
-              </div>
-            )}
-
-            {cumulativeOverage.monthsConsidered > 0 && (
-              <div className="mt-4 pt-4 border-t border-surface-100">
-                <div className="flex items-center gap-2 mb-2.5">
-                  <p className="text-xs font-bold text-surface-700">Acumulado entre meses</p>
-                  {cumulativeOverage.sinceDate && (
-                    <span className="text-[11px] text-surface-400">
-                      desde {formatMonthLabel(cumulativeOverage.sinceDate)}
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className={`rounded-xl border p-4 flex items-start gap-3 ${
-                    cumulativeOverage.horasAcumuladasUltrapassadas > 0
-                      ? "bg-red-50 border-red-200"
-                      : "bg-surface-50 border-surface-200"
-                  }`}>
-                    <div className={`p-2.5 rounded-lg shrink-0 ${
-                      cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? "bg-red-600" : "bg-surface-400"
-                    }`}>
-                      <AlertTriangle size={16} className="text-white" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className={`text-xl font-bold leading-tight ${
-                        cumulativeOverage.horasAcumuladasUltrapassadas > 0 ? "text-red-700" : "text-surface-900"
-                      }`}>
-                        {cumulativeOverage.horasAcumuladasUltrapassadas}h
-                      </p>
-                      <p className="text-xs text-surface-500 mt-0.5">Horas acumuladas ultrapassadas</p>
-                      <p className="text-[10px] text-surface-400 mt-0.5">
-                        Soma dos excedentes de cada mês em relação ao contratado — não reseta ao trocar de mês.
-                      </p>
-                    </div>
-                  </div>
-
-                  {cumulativeOverage.valorAcumuladoNaoPago !== undefined ? (
-                    <div className={`rounded-xl border p-4 flex items-start gap-3 ${
-                      cumulativeOverage.valorAcumuladoNaoPago > 0
-                        ? "bg-red-50 border-red-200"
-                        : "bg-surface-50 border-surface-200"
-                    }`}>
-                      <div className={`p-2.5 rounded-lg shrink-0 ${
-                        cumulativeOverage.valorAcumuladoNaoPago > 0 ? "bg-red-600" : "bg-surface-400"
-                      }`}>
-                        <Timer size={16} className="text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className={`text-xl font-bold leading-tight ${
-                          cumulativeOverage.valorAcumuladoNaoPago > 0 ? "text-red-700" : "text-surface-900"
-                        }`}>
-                          {formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago)}
-                        </p>
-                        <p className="text-xs text-surface-500 mt-0.5">Valor estimado em horas extras não pagas</p>
-                        <p className="text-[10px] text-surface-400 mt-0.5">
-                          {formatCurrencyBRL(cumulativeOverage.valorHora ?? 0)}/hora
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-surface-200 p-4 flex items-center">
-                      <p className="text-[11px] text-surface-400 leading-relaxed">
-                        Informe o valor contratado por mês em{" "}
-                        <Link href="/configuracoes" className="text-brand-600 font-medium hover:text-brand-700">
-                          Configurações
-                        </Link>{" "}
-                        para estimar o valor das horas extras acumuladas.
-                      </p>
-                    </div>
-                  )}
-                </div>
               </div>
             )}
           </>
         )}
       </div>
 
-      {/* Charts row 1 */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl border border-surface-200 p-5">
+          <SectionTitle>Horas por tarefa</SectionTitle>
+          <ResponsiveContainer width="100%" height={Math.max(220, Math.min(420, taskHoursData.length * 36))} className="mt-3">
+            <BarChart data={taskHoursData} layout="vertical" barSize={12}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+              <XAxis type="number" tick={{ fontSize: 11 }} />
+              <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={140} />
+              <Tooltip formatter={(v) => [`${v}h`, "Horas"]} />
+              <Bar dataKey="horas" name="Horas" fill="#f39519" radius={[0, 4, 4, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="bg-white rounded-xl border border-surface-200 p-5">
+          <SectionTitle>Horas por categoria</SectionTitle>
+          <ResponsiveContainer width="100%" height={Math.max(220, categoryData.length * 42)} className="mt-3">
+            <BarChart data={categoryData} layout="vertical" barSize={12}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+              <XAxis type="number" tick={{ fontSize: 11 }} />
+              <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={120} />
+              <Tooltip />
+              <Legend iconSize={8} />
+              <Bar dataKey="horas" name="Horas" fill="#f39519" radius={[0, 4, 4, 0]} />
+              <Bar dataKey="total" name="Tarefas" fill="#94a3b8" radius={[0, 4, 4, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white rounded-xl border border-surface-200 p-5">
           <SectionTitle>Distribuição por status</SectionTitle>
@@ -413,33 +341,16 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
         </div>
       )}
 
-      {/* Charts row 2 */}
-      <div className="bg-white rounded-xl border border-surface-200 p-5">
-        <SectionTitle>Tempo estimado vs. previsto (h)</SectionTitle>
-        <ResponsiveContainer width="100%" height={220} className="mt-3">
-          <BarChart data={tempoData} barGap={4} barSize={10}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-            <YAxis tick={{ fontSize: 11 }} />
-            <Tooltip />
-            <Legend iconSize={8} />
-            <Bar dataKey="estimado" name="Estimado" fill="#f39519" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="previsto" name="Previsto" fill="#f59e0b" radius={[3, 3, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Detailed table */}
       <div className="bg-white rounded-xl border border-surface-200 overflow-hidden">
         <div className="px-5 py-4 border-b border-surface-100 flex items-center justify-between">
-          <SectionTitle>Detalhamento das tarefas</SectionTitle>
+          <SectionTitle>Detalhamento das tarefas do mês</SectionTitle>
           <span className="text-xs text-surface-400">{tasks.length} registros</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
               <tr className="bg-surface-50">
-                {["Título", "Responsável", "Projeto", "Status", "Prioridade", "Situação atual", "Prazo", "Entrega", "Conclusão", "T.Est", "T.Prev", "%"].map((h) => (
+                {["Título", "Responsável", "Categoria", "Projeto", "Status", "Prioridade", "Situação atual", "Prazo", "Entrega", "Conclusão", "T.Est", "T.Prev", "%"].map((h) => (
                   <th key={h} className="px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wider text-surface-400 border-b border-surface-200 whitespace-nowrap">
                     {h}
                   </th>
@@ -453,6 +364,7 @@ export default function RelatoriosClient({ isAdmin, userEmail, userName }: Props
                     <span title={t.title}>{t.title.length > 35 ? t.title.slice(0, 35) + "…" : t.title}</span>
                   </td>
                   <td className="px-3 py-2.5 text-xs text-surface-600 whitespace-nowrap">{t.assignedToName}</td>
+                  <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap">{t.category || "—"}</td>
                   <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap">{t.projeto || "—"}</td>
                   <td className="px-3 py-2.5"><StatusBadge status={t.status} /></td>
                   <td className="px-3 py-2.5"><PriorityBadge priority={t.priority} /></td>

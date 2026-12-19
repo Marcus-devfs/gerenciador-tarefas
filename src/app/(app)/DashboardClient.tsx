@@ -5,7 +5,7 @@ import { useTasksQuery } from "@/hooks/useTasks";
 import { useUserRole } from "@/hooks/useUserRole";
 import { useNotasQuery, useCreateNota, useUpdateNota, useDeleteNota } from "@/hooks/useNotas";
 import { useSettingsQuery } from "@/hooks/useSettings";
-import { resolveScopedHours, round2, formatMonthLabel, formatCurrencyBRL } from "@/lib/operationalReportMetrics";
+import { resolveScopedHours, round2, formatMonthLabel } from "@/lib/operationalReportMetrics";
 import DashboardCharts from "@/components/dashboard/DashboardCharts";
 import {
   CheckCircle2, Clock, ListTodo, AlertCircle, TrendingUp, Loader2,
@@ -382,7 +382,7 @@ export default function DashboardClient({ isAdmin, userEmail }: Props) {
     ? Math.round(visibleTasks.reduce((acc, t) => acc + t.progress, 0) / total)
     : 0;
 
-  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel, cumulativeOverage } = resolveScopedHours({
+  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel } = resolveScopedHours({
     isTeamLeader,
     tasks: visibleTasks,
     ownSettings: settings,
@@ -500,8 +500,8 @@ export default function DashboardClient({ isAdmin, userEmail }: Props) {
                   ))}
                 </select>
               )}
-              <Link href="/relatorios" className="text-[11px] text-brand-500 font-medium hover:text-brand-600 shrink-0">
-                Ver relatório →
+              <Link href="/mes" className="text-[11px] text-brand-500 font-medium hover:text-brand-600 shrink-0">
+                Ver report do mês →
               </Link>
             </div>
           </div>
@@ -575,17 +575,6 @@ export default function DashboardClient({ isAdmin, userEmail }: Props) {
                 </div>
               )}
 
-              {cumulativeOverage.horasAcumuladasUltrapassadas > 0 && (
-                <div className="mt-2 flex items-center gap-1.5 text-[11px] text-red-600 font-medium">
-                  <AlertTriangle size={11} className="shrink-0" />
-                  <span>
-                    {cumulativeOverage.horasAcumuladasUltrapassadas}h acumuladas ultrapassadas do contratado entre os meses
-                    {cumulativeOverage.valorAcumuladoNaoPago !== undefined
-                      ? ` (≈ ${formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago)})`
-                      : ""}
-                  </span>
-                </div>
-              )}
             </>
           )}
         </div>

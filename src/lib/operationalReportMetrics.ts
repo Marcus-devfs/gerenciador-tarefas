@@ -1,6 +1,6 @@
 import type { Task } from "@/types";
 import { STATUS_LABELS } from "@/types";
-import { buildCollaboratorData, buildProjectData } from "@/lib/reportMetrics";
+import { buildCategoryData, buildCollaboratorData, buildProjectData, buildTaskHoursData } from "@/lib/reportMetrics";
 
 export interface OperationalReportContext {
   reporterName: string;
@@ -34,9 +34,14 @@ export interface OperationalReportMetrics {
   statusBreakdown: { label: string; value: number; pct: number }[];
   projectSummary: ReturnType<typeof buildProjectData>;
   collaboratorSummary: ReturnType<typeof buildCollaboratorData>;
+  categorySummary: ReturnType<typeof buildCategoryData>;
+  taskHours: ReturnType<typeof buildTaskHoursData>;
   impeditivos: Task[];
   activeTasks: Task[];
   deliveredThisWeek: Task[];
+  deliveredThisMonth: Task[];
+  monthTasks: Task[];
+  periodLabel: string;
   hoursSummary: HoursSummary;
   cumulativeOverage: CumulativeOverageResult;
 }
@@ -122,6 +127,47 @@ export function isTaskDeliveredThisMonth(task: Task, ref = new Date()): boolean 
   if (!date) return false;
   const { start, end } = getMonthBounds(ref);
   return date >= start && date <= end;
+}
+
+function parseFlexibleDate(dateStr?: string): Date | null {
+  if (!dateStr?.trim()) return null;
+  const only = dateStr.trim().slice(0, 10);
+  const parsed = parseDateOnly(only);
+  if (parsed) return parsed;
+  const fallback = new Date(dateStr);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
+function isDateInMonth(date: Date, ref: Date): boolean {
+  const { start, end } = getMonthBounds(ref);
+  return date >= start && date <= end;
+}
+
+/**
+ * Recorte do mês corrente para o report da Belas Artes:
+ * - tarefas abertas entram como horas já alocadas neste mês;
+ * - concluídas entram pela data de entrega/conclusão;
+ * - canceladas entram se alguma data relevante cair no mês.
+ */
+export function isTaskInMonth(task: Task, ref = new Date()): boolean {
+  if (task.status === "pendente" || task.status === "em_andamento") return true;
+
+  if (task.status === "concluido") {
+    if (isTaskDeliveredThisMonth(task, ref)) return true;
+    if (getTaskDeliveryDate(task)) return false;
+    const fallback = parseFlexibleDate(task.updatedAt) ?? parseFlexibleDate(task.createdAt);
+    return fallback ? isDateInMonth(fallback, ref) : false;
+  }
+
+  const candidates = [task.dataConclusao, task.dataEntrega, task.dueDate, task.updatedAt, task.createdAt];
+  return candidates.some((value) => {
+    const parsed = parseFlexibleDate(value);
+    return parsed ? isDateInMonth(parsed, ref) : false;
+  });
+}
+
+export function filterTasksForMonth(tasks: Task[], ref = new Date()): Task[] {
+  return tasks.filter((task) => isTaskInMonth(task, ref));
 }
 
 export function buildHoursSummary(
@@ -326,20 +372,22 @@ export function buildOperationalReportMetrics(
   tasks: Task[],
   horasContratadasMes?: number,
   cumulativeSettings?: CumulativeSettings,
+  ref = new Date(),
 ): OperationalReportMetrics {
-  const total = tasks.length;
-  const concluido = tasks.filter((t) => t.status === "concluido").length;
-  const emAndamento = tasks.filter((t) => t.status === "em_andamento").length;
-  const pendente = tasks.filter((t) => t.status === "pendente").length;
-  const cancelado = tasks.filter((t) => t.status === "cancelado").length;
+  const monthTasks = filterTasksForMonth(tasks, ref);
+  const total = monthTasks.length;
+  const concluido = monthTasks.filter((t) => t.status === "concluido").length;
+  const emAndamento = monthTasks.filter((t) => t.status === "em_andamento").length;
+  const pendente = monthTasks.filter((t) => t.status === "pendente").length;
+  const cancelado = monthTasks.filter((t) => t.status === "cancelado").length;
   const taxaConclusao = total > 0 ? Math.round((concluido / total) * 100) : 0;
-  const totalEstimado = round2(tasks.reduce((s, t) => s + (t.tempoEstimado ?? 0), 0));
-  const totalPrevisto = round2(tasks.reduce((s, t) => s + (t.tempoPrevisto ?? 0), 0));
-  const comImpeditivo = tasks.filter((t) => t.impeditivo?.trim()).length;
+  const totalEstimado = round2(monthTasks.reduce((s, t) => s + (t.tempoEstimado ?? 0), 0));
+  const totalPrevisto = round2(monthTasks.reduce((s, t) => s + (t.tempoPrevisto ?? 0), 0));
+  const comImpeditivo = monthTasks.filter((t) => t.impeditivo?.trim()).length;
 
   const statusBreakdown = (["concluido", "em_andamento", "pendente", "cancelado"] as const)
     .map((status) => {
-      const value = tasks.filter((t) => t.status === status).length;
+      const value = monthTasks.filter((t) => t.status === status).length;
       return {
         label: STATUS_LABELS[status],
         value,
@@ -359,13 +407,18 @@ export function buildOperationalReportMetrics(
     totalPrevisto,
     comImpeditivo,
     statusBreakdown,
-    projectSummary: buildProjectData(tasks),
-    collaboratorSummary: buildCollaboratorData(tasks),
-    impeditivos: tasks.filter((t) => t.impeditivo?.trim()),
-    activeTasks: tasks.filter((t) => t.status === "em_andamento" || t.status === "pendente"),
-    deliveredThisWeek: tasks.filter((t) => isTaskDeliveredThisWeek(t)),
-    hoursSummary: buildHoursSummary(tasks, horasContratadasMes),
-    cumulativeOverage: buildCumulativeOverage(tasks, cumulativeSettings),
+    projectSummary: buildProjectData(monthTasks),
+    collaboratorSummary: buildCollaboratorData(monthTasks),
+    categorySummary: buildCategoryData(monthTasks),
+    taskHours: buildTaskHoursData(monthTasks),
+    impeditivos: monthTasks.filter((t) => t.impeditivo?.trim()),
+    activeTasks: monthTasks.filter((t) => t.status === "em_andamento" || t.status === "pendente"),
+    deliveredThisWeek: monthTasks.filter((t) => isTaskDeliveredThisWeek(t, ref)),
+    deliveredThisMonth: monthTasks.filter((t) => isTaskDeliveredThisMonth(t, ref)),
+    monthTasks,
+    periodLabel: formatMonthLabel(ref),
+    hoursSummary: buildHoursSummary(monthTasks, horasContratadasMes, ref),
+    cumulativeOverage: buildCumulativeOverage(tasks, cumulativeSettings, ref),
   };
 }
 
@@ -382,17 +435,17 @@ export function formatReportFileDate(date = new Date()) {
   return date.toISOString().split("T")[0];
 }
 
-export function buildReportFilenames(prefix = "report-operacional") {
-  const date = formatReportFileDate();
+export function buildReportFilenames(prefix = "report-mensal", date = new Date()) {
+  const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
   return {
-    excel: `${prefix}-tarefas_${date}.xlsx`,
-    pdfIndicadores: `${prefix}-indicadores_${date}.pdf`,
-    pdfRelatorio: `${prefix}-relatorio_${date}.pdf`,
-    eml: `${prefix}_${date}.eml`,
+    excel: `${prefix}_${month}.xlsx`,
+    pdfIndicadores: `${prefix}-indicadores_${month}.pdf`,
+    pdfRelatorio: `${prefix}-relatorio_${month}.pdf`,
+    eml: `${prefix}_${month}.eml`,
   };
 }
 
-function buildHoursEmailLines(hours: HoursSummary, cumulativeOverage: CumulativeOverageResult): string[] {
+function buildHoursEmailLines(hours: HoursSummary): string[] {
   const lines: string[] = [];
   if (hours.horasContratadas !== undefined) {
     const alertText =
@@ -405,20 +458,11 @@ function buildHoursEmailLines(hours: HoursSummary, cumulativeOverage: Cumulative
       `• Horas do mês: ${hours.horasFeitas}h feitas + ${hours.horasAlocadas}h alocadas em tarefas abertas = ${hours.horasComprometidas}h de ${hours.horasContratadas}h contratadas (restam ${hours.horasRestantes}h)${alertText}`,
     );
   }
-  if (cumulativeOverage.horasAcumuladasUltrapassadas > 0) {
-    const valorText = cumulativeOverage.valorAcumuladoNaoPago !== undefined
-      ? ` (≈ ${formatCurrencyBRL(cumulativeOverage.valorAcumuladoNaoPago)} em horas extras não pagas)`
-      : "";
-    lines.push(
-      `• Horas acumuladas ultrapassadas do contratado: ${cumulativeOverage.horasAcumuladasUltrapassadas}h${valorText} ⚠`,
-    );
-  }
   return lines;
 }
 
 export function buildEmailSubject(context: OperationalReportContext, date = new Date()) {
-  const dateStr = date.toLocaleDateString("pt-BR");
-  return `Report Operacional — ${context.reporterName} — ${dateStr}`;
+  return `Report Mensal — ${context.reporterName} — ${formatMonthLabel(date)}`;
 }
 
 export function buildEmailBody(
@@ -428,26 +472,25 @@ export function buildEmailBody(
   date = new Date(),
 ) {
   const greeting = context.managerName ? `Olá, ${context.managerName},` : "Olá,";
-  const dateStr = formatReportDate(date);
 
   return [
     greeting,
     "",
-    `Segue o meu report operacional, referente a ${dateStr}.`,
+    `Segue o meu report mensal de tarefas e horas, referente a ${metrics.periodLabel}.`,
     "",
-    "Resumo dos indicadores:",
+    "Resumo dos indicadores do mês:",
     `• Total de tarefas: ${metrics.total}`,
     `• Concluídas: ${metrics.concluido} (${metrics.taxaConclusao}%)`,
     `• Em andamento: ${metrics.emAndamento}`,
     `• Pendentes: ${metrics.pendente}`,
     `• Com impeditivo: ${metrics.comImpeditivo}`,
     `• Horas estimadas: ${metrics.totalEstimado}h | previstas: ${metrics.totalPrevisto}h`,
-    ...buildHoursEmailLines(metrics.hoursSummary, metrics.cumulativeOverage),
+    ...buildHoursEmailLines(metrics.hoursSummary),
     "",
     "Anexos incluídos neste e-mail:",
-    `• ${filenames.excel} — detalhamento completo das tarefas (Excel estilizado)`,
-    `• ${filenames.pdfIndicadores} — indicadores e números consolidados`,
-    `• ${filenames.pdfRelatorio} — visão geral com gráficos e tabela de relatórios`,
+    `• ${filenames.excel} — relatório mensal de tarefas e horas (Excel)`,
+    `• ${filenames.pdfIndicadores} — indicadores consolidados do mês`,
+    `• ${filenames.pdfRelatorio} — visão geral com gráficos e tabela do mês`,
     "",
     "Atenciosamente,",
   ].join("\r\n");
@@ -483,7 +526,6 @@ export function buildEmailHtmlBody(
   date = new Date(),
 ) {
   const greeting = context.managerName ? `Olá, ${context.managerName},` : "Olá,";
-  const dateStr = formatReportDate(date);
 
   const indicatorItems = [
     `Total de tarefas: ${metrics.total}`,
@@ -492,13 +534,13 @@ export function buildEmailHtmlBody(
     `Pendentes: ${metrics.pendente}`,
     `Com impeditivo: ${metrics.comImpeditivo}`,
     `Horas estimadas: ${metrics.totalEstimado}h | previstas: ${metrics.totalPrevisto}h`,
-    ...buildHoursEmailLines(metrics.hoursSummary, metrics.cumulativeOverage).map((line) => line.replace(/^•\s*/, "")),
+    ...buildHoursEmailLines(metrics.hoursSummary).map((line) => line.replace(/^•\s*/, "")),
   ];
 
   const attachmentItems = [
-    `${esc(filenames.excel)} — detalhamento completo das tarefas (Excel estilizado)`,
-    `${esc(filenames.pdfIndicadores)} — indicadores e números consolidados`,
-    `${esc(filenames.pdfRelatorio)} — visão geral com gráficos e tabela de relatórios`,
+    `${esc(filenames.excel)} — relatório mensal de tarefas e horas (Excel)`,
+    `${esc(filenames.pdfIndicadores)} — indicadores consolidados do mês`,
+    `${esc(filenames.pdfRelatorio)} — visão geral com gráficos e tabela do mês`,
   ];
 
   return [
@@ -512,8 +554,8 @@ export function buildEmailHtmlBody(
     "</head>",
     `<body lang="PT-BR" style="margin:0;padding:0;${EMAIL_BASE}">`,
     `${htmlP()}${esc(greeting)}</p>`,
-    `${htmlP()}${esc(`Segue o meu report operacional, referente a ${dateStr}.`)}</p>`,
-    `${htmlSection()}Resumo dos indicadores:</p>`,
+    `${htmlP()}${esc(`Segue o meu report mensal de tarefas e horas, referente a ${metrics.periodLabel}.`)}</p>`,
+    `${htmlSection()}Resumo dos indicadores do mês:</p>`,
     `<ul style="margin:0 0 4px 20px;padding:0;${EMAIL_BASE}">`,
     ...indicatorItems.map((item) => htmlLi(esc(item))),
     "</ul>",

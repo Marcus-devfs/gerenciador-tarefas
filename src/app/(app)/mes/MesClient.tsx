@@ -1,0 +1,412 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip,
+  ResponsiveContainer, Legend, CartesianGrid,
+} from "recharts";
+import {
+  CheckCircle2, Clock, ListTodo, AlertCircle, Timer, AlertTriangle, Loader2,
+} from "lucide-react";
+import { useTasksQuery } from "@/hooks/useTasks";
+import { useUserRole } from "@/hooks/useUserRole";
+import { useSettingsQuery } from "@/hooks/useSettings";
+import {
+  filterTasksForMonth,
+  formatMonthLabel,
+  resolveHorasContratadasMes,
+  resolveScopedHours,
+  round2,
+} from "@/lib/operationalReportMetrics";
+import { buildCategoryData, buildProjectData, buildTaskHoursData } from "@/lib/reportMetrics";
+import { StatusBadge, PriorityBadge } from "@/components/tasks/StatusBadge";
+import OperationalReportButton from "@/components/export/OperationalReportButton";
+import ExportButtons from "@/components/export/ExportButtons";
+
+interface Props { isAdmin: boolean; userEmail: string; userName: string; }
+
+const STATUS_COLORS: Record<string, string> = {
+  pendente: "#94a3b8",
+  em_andamento: "#3b82f6",
+  concluido: "#f39519",
+  cancelado: "#ef4444",
+};
+
+function KpiCard({ label, value, sub, icon: Icon, accent }: {
+  label: string; value: string | number; sub?: string;
+  icon: React.ElementType; accent: string;
+}) {
+  return (
+    <div className="bg-white rounded-xl border border-surface-200 p-4 flex items-start gap-3">
+      <div className={`p-2.5 rounded-lg ${accent} shrink-0`}>
+        <Icon size={16} className="text-white" />
+      </div>
+      <div className="min-w-0">
+        <p className="text-xl font-bold text-surface-900 leading-tight">{value}</p>
+        <p className="text-xs text-surface-500 mt-0.5">{label}</p>
+        {sub && <p className="text-[10px] text-surface-400 mt-0.5">{sub}</p>}
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-sm font-bold text-surface-700">{children}</h2>;
+}
+
+export default function MesClient({ isAdmin, userEmail, userName }: Props) {
+  const exportRef = useRef<HTMLDivElement>(null);
+  const { data: allTasks = [], isLoading } = useTasksQuery();
+  const { data: settings } = useSettingsQuery();
+  const { isTeamLeader, canViewTeam, teamLabel, subordinates } = useUserRole(isAdmin);
+  const [collaboratorId, setCollaboratorId] = useState("");
+
+  const monthRef = useMemo(() => new Date(), []);
+  const periodLabel = formatMonthLabel(monthRef);
+  const monthTasks = useMemo(() => filterTasksForMonth(allTasks, monthRef), [allTasks, monthRef]);
+
+  const scopedTasks = useMemo(() => {
+    if (!isTeamLeader || !collaboratorId) return monthTasks;
+    return monthTasks.filter((t) => t.assignedUserId === collaboratorId);
+  }, [isTeamLeader, collaboratorId, monthTasks]);
+
+  const total = scopedTasks.length;
+  const concluido = scopedTasks.filter((t) => t.status === "concluido").length;
+  const emAndamento = scopedTasks.filter((t) => t.status === "em_andamento").length;
+  const pendente = scopedTasks.filter((t) => t.status === "pendente").length;
+  const cancelado = scopedTasks.filter((t) => t.status === "cancelado").length;
+  const taxa = total > 0 ? Math.round((concluido / total) * 100) : 0;
+  const totalEst = round2(scopedTasks.reduce((s, t) => s + (t.tempoEstimado ?? 0), 0));
+  const totalPrev = round2(scopedTasks.reduce((s, t) => s + (t.tempoPrevisto ?? 0), 0));
+
+  const statusPie = [
+    { name: "Concluído", value: concluido, color: STATUS_COLORS.concluido },
+    { name: "Em andamento", value: emAndamento, color: STATUS_COLORS.em_andamento },
+    { name: "Pendente", value: pendente, color: STATUS_COLORS.pendente },
+    { name: "Cancelado", value: cancelado, color: STATUS_COLORS.cancelado },
+  ].filter((d) => d.value > 0);
+
+  const categoryData = buildCategoryData(scopedTasks);
+  const taskHoursData = buildTaskHoursData(scopedTasks);
+  const projectData = buildProjectData(scopedTasks);
+  const horasContratadasMesAtual = resolveHorasContratadasMes(settings, monthRef);
+
+  const { summary: hoursSummary, state: hoursState, scopeLabel: hoursScopeLabel } = resolveScopedHours({
+    isTeamLeader,
+    tasks: monthTasks,
+    ownSettings: settings,
+    subordinates,
+    collaboratorId,
+    ref: monthRef,
+  });
+
+  useEffect(() => {
+    if (isTeamLeader) {
+      setCollaboratorId(subordinates.length > 0 ? subordinates[0].id : "");
+    }
+  }, [isTeamLeader, subordinates]);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 size={24} className="animate-spin text-brand-500" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 md:p-6 max-w-[1300px] mx-auto space-y-6">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-600">Report mensal</p>
+          <h1 className="text-xl font-bold text-surface-900 mt-0.5">
+            {periodLabel}
+          </h1>
+          <p className="text-sm text-surface-400 mt-0.5">
+            {isTeamLeader && teamLabel ? `${teamLabel} · ` : canViewTeam ? "Indicadores do mês · " : ""}
+            {userName} · gerado em {new Date().toLocaleDateString("pt-BR")}
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row items-end gap-3">
+          <OperationalReportButton
+            tasks={scopedTasks}
+            exportRef={exportRef}
+            reporterName={userName}
+            reporterEmail={userEmail}
+            managerEmail={settings?.managerEmail}
+            managerName={settings?.managerName}
+            horasContratadasMes={horasContratadasMesAtual}
+            cumulativeSettings={settings}
+          />
+          <ExportButtons
+            tasks={scopedTasks}
+            exportRef={exportRef}
+            filenamePrefix={`report-mensal-${periodLabel.toLowerCase().replace(/\s+/g, "-")}`}
+            professionalExcel={{
+              reporterName: userName,
+              reporterEmail: userEmail,
+              managerEmail: settings?.managerEmail,
+              managerName: settings?.managerName,
+              horasContratadasMes: horasContratadasMesAtual,
+              settings,
+            }}
+          />
+        </div>
+      </div>
+
+      <div ref={exportRef} className="space-y-6">
+        <div className="bg-white rounded-xl border border-surface-200 p-5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <SectionTitle>Horas contratadas</SectionTitle>
+              <p className="text-xs text-surface-400 mt-0.5">
+                {hoursScopeLabel ? `${hoursScopeLabel} · ` : ""}{periodLabel}
+              </p>
+            </div>
+            {isTeamLeader && subordinates.length > 0 && (
+              <select
+                value={collaboratorId}
+                onChange={(e) => setCollaboratorId(e.target.value)}
+                className="text-xs border border-surface-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+              >
+                <option value="">Selecione um colaborador</option>
+                {subordinates.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {hoursState === "needs-selection" ? (
+            <div className="mt-3 flex flex-col items-center justify-center text-center py-8">
+              <Timer size={22} className="text-surface-300 mb-2" />
+              <p className="text-xs text-surface-400 max-w-[260px]">
+                Selecione um colaborador para ver as horas contratadas.
+              </p>
+            </div>
+          ) : hoursState === "no-hours-configured" ? (
+            <div className="mt-3 flex flex-col items-center justify-center text-center py-8">
+              <Timer size={22} className="text-surface-300 mb-2" />
+              <p className="text-xs text-surface-400 max-w-[260px]">
+                Esse colaborador ainda não tem horas contratadas configuradas.
+              </p>
+            </div>
+          ) : hoursSummary.horasContratadas === undefined ? (
+            <div className="mt-3 flex flex-col items-center justify-center text-center py-8">
+              <Timer size={22} className="text-surface-300 mb-2" />
+              <p className="text-xs text-surface-400 max-w-[260px]">
+                Defina suas horas contratadas em{" "}
+                <Link href="/configuracoes" className="text-brand-600 font-medium hover:text-brand-700">
+                  Configurações
+                </Link>{" "}
+                para acompanhar o consumo mensal.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-5 items-center mt-3">
+                <ResponsiveContainer width="100%" height={190}>
+                  <PieChart>
+                    <Pie
+                      data={[
+                        { name: "Feitas", value: hoursSummary.horasFeitas },
+                        { name: "Alocadas em tarefas abertas", value: hoursSummary.horasAlocadas },
+                        { name: "Restantes", value: hoursSummary.horasRestantes ?? 0 },
+                      ]}
+                      cx="50%" cy="50%" innerRadius={55} outerRadius={80} startAngle={90} endAngle={-270}
+                      paddingAngle={2} dataKey="value"
+                    >
+                      <Cell fill={
+                        hoursSummary.alertLevel === "excedido" ? "#dc2626" :
+                        hoursSummary.alertLevel === "atencao" ? "#d97706" : "#f39519"
+                      } />
+                      <Cell fill="#fcd9a8" />
+                      <Cell fill="#e2e8f0" />
+                    </Pie>
+                    <Tooltip formatter={(v) => [`${v}h`, ""]} />
+                  </PieChart>
+                </ResponsiveContainer>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <KpiCard label="Feitas" value={`${hoursSummary.horasFeitas}h`} icon={CheckCircle2} accent="bg-brand-500" />
+                  <KpiCard label="Alocadas (abertas)" value={`${hoursSummary.horasAlocadas}h`} icon={Clock} accent="bg-amber-500" />
+                  <KpiCard
+                    label="Restantes"
+                    value={`${hoursSummary.horasRestantes}h`}
+                    icon={AlertTriangle}
+                    accent={
+                      hoursSummary.alertLevel === "excedido" ? "bg-red-500" :
+                      hoursSummary.alertLevel === "atencao" ? "bg-amber-500" : "bg-blue-500"
+                    }
+                  />
+                  <KpiCard label="Contratadas" value={`${hoursSummary.horasContratadas}h`} icon={Timer} accent="bg-surface-500" />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-surface-400 mt-3">
+                &quot;Alocadas&quot; são as horas previstas de tarefas ainda pendentes ou em andamento —
+                já comprometidas neste mês, mesmo sem terem sido concluídas.
+              </p>
+
+              {hoursSummary.alertLevel !== "ok" && (
+                <div className={`mt-3 flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] ${
+                  hoursSummary.alertLevel === "excedido"
+                    ? "bg-red-50 border-red-200 text-red-700"
+                    : "bg-amber-50 border-amber-200 text-amber-700"
+                }`}>
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  <span>
+                    {hoursSummary.alertLevel === "excedido"
+                      ? `Horas contratadas ultrapassadas em ${round2(hoursSummary.horasComprometidas - hoursSummary.horasContratadas)}h neste mês.`
+                      : `Já são ${hoursSummary.percentual}% das horas contratadas do mês comprometidas (feitas + alocadas).`}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <KpiCard label="Tarefas do mês" value={total} icon={ListTodo} accent="bg-surface-500" />
+          <KpiCard label="Concluídas" value={concluido} sub={`${taxa}% do total`} icon={CheckCircle2} accent="bg-brand-500" />
+          <KpiCard label="Em andamento" value={emAndamento} icon={Clock} accent="bg-blue-500" />
+          <KpiCard label="Pendentes" value={pendente} icon={AlertCircle} accent="bg-surface-400" />
+          <KpiCard label="Canceladas" value={cancelado} icon={AlertCircle} accent="bg-red-500" />
+          <KpiCard label="Horas estimadas" value={`${totalEst}h`} icon={Timer} accent="bg-violet-500" />
+          <KpiCard label="Horas previstas" value={`${totalPrev}h`} icon={Timer} accent="bg-brand-500" />
+          <KpiCard
+            label="Horas comprometidas"
+            value={`${hoursSummary.horasComprometidas}h`}
+            sub="feitas + alocadas"
+            icon={Timer}
+            accent="bg-surface-600"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white rounded-xl border border-surface-200 p-5">
+            <SectionTitle>Horas por tarefa</SectionTitle>
+            {taskHoursData.length === 0 ? (
+              <p className="text-xs text-surface-400 mt-8 text-center">Nenhuma tarefa com horas neste mês.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={Math.max(240, taskHoursData.length * 36)} className="mt-3">
+                <BarChart data={taskHoursData} layout="vertical" barSize={12}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={140} />
+                  <Tooltip formatter={(v) => [`${v}h`, "Horas"]} labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName ?? ""} />
+                  <Bar dataKey="horas" name="Horas" fill="#f39519" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="bg-white rounded-xl border border-surface-200 p-5">
+            <SectionTitle>Horas por categoria</SectionTitle>
+            {categoryData.length === 0 ? (
+              <p className="text-xs text-surface-400 mt-8 text-center">Nenhuma categoria neste mês.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={Math.max(240, categoryData.length * 42)} className="mt-3">
+                <BarChart data={categoryData} layout="vertical" barSize={12}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={120} />
+                  <Tooltip formatter={(v, name) => [name === "horas" ? `${v}h` : v, name === "horas" ? "Horas" : "Tarefas"]} />
+                  <Legend iconSize={8} />
+                  <Bar dataKey="horas" name="Horas" fill="#f39519" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="total" name="Tarefas" fill="#94a3b8" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white rounded-xl border border-surface-200 p-5">
+            <SectionTitle>Distribuição por status</SectionTitle>
+            <ResponsiveContainer width="100%" height={220} className="mt-3">
+              <PieChart>
+                <Pie data={statusPie} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value">
+                  {statusPie.map((e, i) => <Cell key={i} fill={e.color} />)}
+                </Pie>
+                <Tooltip formatter={(v) => [`${v}`, ""]} />
+                <Legend iconType="circle" iconSize={8} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="bg-white rounded-xl border border-surface-200 p-5">
+            <SectionTitle>Tarefas por projeto</SectionTitle>
+            <ResponsiveContainer width="100%" height={220} className="mt-3">
+              <BarChart data={projectData} layout="vertical" barSize={12}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
+                <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={110} />
+                <Tooltip />
+                <Bar dataKey="pendente" name="Pendente" fill="#94a3b8" stackId="a" />
+                <Bar dataKey="em_andamento" name="Em andamento" fill="#3b82f6" stackId="a" />
+                <Bar dataKey="concluido" name="Concluído" fill="#f39519" stackId="a" radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-surface-200 overflow-hidden">
+          <div className="px-5 py-4 border-b border-surface-100 flex items-center justify-between">
+            <SectionTitle>Tarefas de {periodLabel}</SectionTitle>
+            <span className="text-xs text-surface-400">{scopedTasks.length} registros</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="bg-surface-50">
+                  {["Título", "Categoria", "Projeto", "Status", "Prioridade", "Situação atual", "Entrega", "Conclusão", "Horas", "%"].map((h) => (
+                    <th key={h} className="px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wider text-surface-400 border-b border-surface-200 whitespace-nowrap">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {scopedTasks.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="px-3 py-8 text-center text-sm text-surface-400">
+                      Nenhuma tarefa neste mês.
+                    </td>
+                  </tr>
+                ) : scopedTasks.map((t) => (
+                  <tr key={t.id} className="hover:bg-surface-50/60 border-b border-surface-100 last:border-0">
+                    <td className="px-3 py-2.5 text-xs font-medium text-surface-900 max-w-[220px]">
+                      <span title={t.title}>{t.title.length > 40 ? `${t.title.slice(0, 40)}…` : t.title}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap">{t.category || "—"}</td>
+                    <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap">{t.projeto || "—"}</td>
+                    <td className="px-3 py-2.5"><StatusBadge status={t.status} /></td>
+                    <td className="px-3 py-2.5"><PriorityBadge priority={t.priority} /></td>
+                    <td className="px-3 py-2.5 text-xs text-surface-600 max-w-[200px]">
+                      <span title={t.situacaoAtual}>{t.situacaoAtual ? (t.situacaoAtual.length > 45 ? `${t.situacaoAtual.slice(0, 45)}…` : t.situacaoAtual) : "—"}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap tabular-nums">{t.dataEntrega || "—"}</td>
+                    <td className="px-3 py-2.5 text-xs text-surface-500 whitespace-nowrap tabular-nums">{t.dataConclusao || "—"}</td>
+                    <td className="px-3 py-2.5 text-xs text-surface-600 tabular-nums">
+                      {(t.tempoPrevisto ?? t.tempoEstimado) != null ? `${t.tempoPrevisto ?? t.tempoEstimado}h` : "—"}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex items-center gap-1.5 min-w-[70px]">
+                        <div className="flex-1 h-1.5 bg-surface-100 rounded-full overflow-hidden">
+                          <div className="h-1.5 bg-brand-500 rounded-full" style={{ width: `${t.progress}%` }} />
+                        </div>
+                        <span className="text-[10px] text-surface-500 tabular-nums shrink-0">{t.progress}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

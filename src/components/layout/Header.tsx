@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { LayoutDashboard, ListTodo, LogOut, FileBarChart2, Settings } from "lucide-react";
+import { LayoutDashboard, ListTodo, LogOut, FileBarChart2, Settings, CalendarDays } from "lucide-react";
 
 interface HeaderProps {
   userName?: string | null;
@@ -15,6 +15,7 @@ interface HeaderProps {
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/tarefas", label: "Tarefas", icon: ListTodo },
+  { href: "/mes", label: "Mês", icon: CalendarDays },
   { href: "/relatorios", label: "Relatórios", icon: FileBarChart2 },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ];

@@ -242,9 +242,8 @@ export default function ConfigClient({ userEmail, userName }: Props) {
         <p className="text-xs text-surface-500 leading-relaxed">
           Informe quantas horas você tem contratadas por dia útil — o sistema calcula
           automaticamente o total do mês com base nos dias úteis de cada mês. Em{" "}
-          <strong>Relatórios</strong>, você verá quantas horas já fez, quantas restam,
-          um alerta antes de ultrapassar o limite, e o total acumulado de horas excedentes
-          entre os meses (sem resetar quando o mês vira).
+          <strong>Mês</strong>, você verá quantas horas já fez, quantas estão alocadas
+          e quantas restam no mês corrente — o recorte usado no report para a Belas Artes.
         </p>
 
         {loadingSettings ? (
@@ -321,7 +320,7 @@ export default function ConfigClient({ userEmail, userName }: Props) {
                 </p>
               ) : (
                 <p className="text-[11px] text-surface-400 mt-1.5">
-                  Usado para estimar o valor das horas extras acumuladas nos Relatórios.
+                  Referência interna do valor contratado no mês.
                 </p>
               )}
             </div>
